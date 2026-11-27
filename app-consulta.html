@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Sala de teleconsulta — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    const consultId = Number(new URLSearchParams(window.location.search).get('id'));
+    let activeTab = 0;
+    let startedAt = new Date().toISOString();
+    let timerInterval = null;
+    const RX_DRUGS = [{ name: '', dosage: '', duration: '' }];
+
+    function getConsult() {
+      return TM.consults.find((c) => c.id === consultId) || Data.consultById(consultId);
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      const consult = getConsult();
+      const patient = consult ? Data.patientById(consult.patientId) : null;
+      const doctor = consult ? Data.doctorById(consult.doctorId) : null;
+      const user = Auth.getUser();
+
+      if (!consult || !patient) {
+        document.getElementById('page').innerHTML =
+          '<div class="flex flex-col items-center justify-center py-24 text-center"><h1 class="text-xl font-semibold text-heading">' + t('room.notFound') + '</h1>' +
+          '<a href="app-agenda.html" class="mt-4 text-sm font-medium text-brand-600 hover:text-brand-700">← ' + t('agenda.title') + '</a></div>';
+        document.title = t('room.titleGeneric') + ' — TeleConsulta';
+        return;
+      }
+
+      // Ensure consult is in progress when the room opens.
+      if (consult.status === 'scheduled' || consult.status === 'waiting') {
+        TM.startConsult(consult.id);
+      }
+      document.title = t('room.title', { name: patient.name });
+
+      const messages = TM.messagesFor(consultId);
+      const note = TM.getNoteDraft(consultId);
+      const rx = TM.prescriptions.filter((p) => p.consultId === consultId).sort((a, b) => +new Date(b.date) - +new Date(a.date));
+
+      const header =
+        '<div class="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">' +
+        '<div class="flex items-center gap-3"><a href="app-agenda.html" class="flex h-9 w-9 items-center justify-center rounded-lg border border-themed text-muted hover:bg-gray-50 dark:hover:bg-gray-800" aria-label="' + t('common.back') + '">' + icon('chevron-right', { size: 18, className: 'rotate-180' }) + '</a>' +
+        UI.avatar({ src: patient.photo, name: patient.name, size: 'md' }) +
+        '<div><h1 class="text-lg font-bold text-heading">' + patient.name + '</h1><p class="text-xs text-muted">' + t('patients.ageYears', { count: UI.age(patient.birthdate) }) + ' · ' + patient.city + '</p></div></div>' +
+        '<div class="flex items-center gap-2">' + UI.consultTypePill(consult.type) +
+        '<span class="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-3 py-1.5 font-mono text-sm font-semibold text-brand-600 dark:bg-brand-500/15 dark:text-brand-400">' + icon('clock', { size: 15 }) + ' <span id="header-timer">00:00</span></span></div></div>';
+
+      // Tab contents
+      const chatTab = UI.chatPanel(messages);
+      const notesTab =
+        '<div><textarea id="note-draft" rows="14" placeholder="' + t('room.notesPlaceholder') + '" class="focus-ring w-full rounded-lg border border-themed bg-transparent p-3 text-sm text-body">' + note.replace(/</g, '&lt;') + '</textarea>' +
+        '<p class="mt-2 flex items-center gap-1.5 text-xs text-muted">' + icon('check-circle', { size: 14, className: 'text-success-500' }) + t('room.notesSaved') + '</p></div>';
+      const rxTab =
+        '<div class="space-y-3"><button type="button" id="open-rx" class="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand-500 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('plus', { size: 16 }) + ' ' + t('prescriptions.new') + '</button>' +
+        (rx.length === 0 ? '<p class="py-6 text-center text-sm text-muted">' + t('room.noPrescriptions') + '</p>' : rx.map((p) => UI.prescriptionItem(p, { showPatient: false })).join('')) + '</div>';
+
+      const tabsHtml = UI.tabs([
+        { label: t('room.tabs.chat'), icon: 'message-circle', content: '<div class="h-[420px]">' + chatTab + '</div>' },
+        { label: t('room.tabs.notes'), icon: 'file-text', content: notesTab },
+        { label: t('room.tabs.prescription'), icon: 'pill', content: rxTab },
+      ], activeTab);
+
+      const stage =
+        '<div class="grid gap-5 xl:grid-cols-[1fr_400px]"><div>' +
+        UI.videoCallMock({ patient, doctor, timer: '00:00' }) +
+        '<div class="mt-3 rounded-xl border border-themed p-4"><p class="text-xs font-medium uppercase tracking-wide text-muted">' + t('room.reason') + '</p><p class="mt-1 text-sm text-body">' + consult.reason + '</p></div></div>' +
+        '<div class="surface-card rounded-2xl border p-5">' + tabsHtml + '</div></div>';
+
+      // Prescription modal
+      const modalBody = '<div class="space-y-4" id="rx-fields"></div>';
+      const modalFooter =
+        '<button type="button" data-modal-close class="rounded-lg border border-themed px-4 py-2 text-sm font-medium text-body hover:bg-gray-50 dark:hover:bg-gray-800">' + t('common.cancel') + '</button>' +
+        '<button type="button" id="rx-save" class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600">' + t('common.save') + '</button>';
+
+      document.getElementById('page').innerHTML = header + stage + UI.modal('rx-modal', { title: t('prescriptions.newTitle'), size: 'lg', body: modalBody, footer: modalFooter });
+
+      wireRoom(consult, user);
+      startTimer();
+    };
+
+    function wireRoom(consult, user) {
+      // Chat
+      const form = document.querySelector('[data-chat-form]');
+      if (form) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const input = form.querySelector('[data-chat-input]');
+          const text = input.value.trim();
+          if (!text) return;
+          TM.sendChatMessage(consultId, 'doctor', text);
+          rerenderChat();
+          input.value = '';
+        });
+      }
+      scrollChat();
+
+      // Notes autosave
+      const note = document.getElementById('note-draft');
+      if (note) note.addEventListener('input', (e) => TM.setNoteDraft(consultId, e.target.value));
+
+      // Prescription modal
+      const openRx = document.getElementById('open-rx');
+      if (openRx) openRx.addEventListener('click', () => { renderRxFields(); UI.openModal('rx-modal'); });
+      const save = document.getElementById('rx-save');
+      if (save) save.addEventListener('click', () => saveRx(consult, user));
+    }
+
+    function rerenderChat() {
+      const panel = document.querySelector('[data-chat-messages]');
+      if (!panel) return;
+      const messages = TM.messagesFor(consultId);
+      const t = UI.t;
+      panel.innerHTML = (messages.length
+        ? messages.map((m) => {
+            const mine = m.sender === 'doctor';
+            return '<div class="flex ' + (mine ? 'justify-end' : 'justify-start') + '"><div class="flex max-w-[80%] flex-col ' + (mine ? 'items-end' : 'items-start') + '"><div class="rounded-2xl px-3.5 py-2 text-sm ' +
+              (mine ? 'rounded-br-sm bg-brand-500 text-white' : 'rounded-bl-sm bg-gray-100 text-body dark:bg-gray-800') + '">' + m.text + '</div><span class="mt-1 px-1 text-[11px] text-muted">' + UI.fmtTime(m.at) + '</span></div></div>';
+          }).join('')
+        : '<p class="py-8 text-center text-sm text-muted">' + t('chat.empty') + '</p>') + '<div data-chat-end></div>';
+      scrollChat();
+    }
+    function scrollChat() {
+      const end = document.querySelector('[data-chat-end]');
+      if (end) end.scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function renderRxFields() {
+      const t = UI.t, icon = UI.icon;
+      const input = 'focus-ring w-full rounded-lg border border-themed bg-transparent px-3 py-2 text-sm text-body';
+      const rows = RX_DRUGS.map((d, i) =>
+        '<div class="grid gap-2 rounded-xl border border-themed p-3 sm:grid-cols-[1.5fr_1fr_1fr_auto]">' +
+        '<input data-rx="name" data-i="' + i + '" value="' + (d.name || '').replace(/"/g, '&quot;') + '" placeholder="' + t('prescriptions.fields.drug') + '" class="' + input + '"/>' +
+        '<input data-rx="dosage" data-i="' + i + '" value="' + (d.dosage || '').replace(/"/g, '&quot;') + '" placeholder="' + t('prescriptions.fields.dosage') + '" class="' + input + '"/>' +
+        '<input data-rx="duration" data-i="' + i + '" value="' + (d.duration || '').replace(/"/g, '&quot;') + '" placeholder="' + t('prescriptions.fields.duration') + '" class="' + input + '"/>' +
+        '<button type="button" data-rx-remove="' + i + '" ' + (RX_DRUGS.length === 1 ? 'disabled' : '') + ' aria-label="' + t('common.delete') + '" class="flex h-9 w-9 items-center justify-center self-center rounded-lg text-muted transition hover:bg-error-50 hover:text-error-500 disabled:opacity-30 dark:hover:bg-error-500/10">' + icon('trash', { size: 16 }) + '</button></div>'
+      ).join('');
+      document.getElementById('rx-fields').innerHTML =
+        '<div class="space-y-3">' + rows + '</div>' +
+        '<button type="button" id="rx-add" class="flex items-center gap-1.5 text-sm font-medium text-brand-600 hover:text-brand-700">' + icon('plus', { size: 16 }) + ' ' + t('prescriptions.addDrug') + '</button>' +
+        '<div><label class="mb-1.5 block text-sm font-medium text-heading">' + t('prescriptions.fields.notes') + '</label><textarea id="rx-notes" rows="3" placeholder="' + t('prescriptions.fields.notesPlaceholder') + '" class="' + input + '"></textarea></div>';
+
+      document.querySelectorAll('#rx-fields [data-rx]').forEach((el) =>
+        el.addEventListener('input', (e) => { RX_DRUGS[Number(el.getAttribute('data-i'))][el.getAttribute('data-rx')] = e.target.value; })
+      );
+      document.querySelectorAll('#rx-fields [data-rx-remove]').forEach((el) =>
+        el.addEventListener('click', () => { const i = Number(el.getAttribute('data-rx-remove')); if (RX_DRUGS.length > 1) { RX_DRUGS.splice(i, 1); renderRxFields(); } })
+      );
+      document.getElementById('rx-add').addEventListener('click', () => { RX_DRUGS.push({ name: '', dosage: '', duration: '' }); renderRxFields(); });
+    }
+
+    function saveRx(consult, user) {
+      const t = UI.t;
+      const notesEl = document.getElementById('rx-notes');
+      const valid = RX_DRUGS.filter((d) => d.name.trim());
+      if (valid.length === 0) { UI.notify(t('prescriptions.errors.empty'), 'error'); return; }
+      TM.addPrescription({
+        patientId: consult.patientId,
+        doctorId: (user && user.id) || consult.doctorId,
+        consultId: consult.id,
+        drugs: valid.map((d) => ({ ...d })),
+        notes: notesEl ? notesEl.value : '',
+      });
+      UI.notify(t('prescriptions.created'), 'success');
+      RX_DRUGS.length = 0;
+      RX_DRUGS.push({ name: '', dosage: '', duration: '' });
+      UI.closeModal('rx-modal');
+      activeTab = 2;
+      window.renderPage();
+    }
+
+    function startTimer() {
+      if (timerInterval) clearInterval(timerInterval);
+      const tick = () => {
+        const clock = Data.elapsedClock(startedAt);
+        const h = document.getElementById('header-timer');
+        const v = document.querySelector('[data-call-timer]');
+        if (h) h.textContent = clock;
+        if (v) v.textContent = clock;
+      };
+      tick();
+      timerInterval = setInterval(tick, 1000);
+    }
+
+    // Tab switching (delegated from layout).
+    window.onTabChange = function (index, wrap) {
+      activeTab = index;
+      window.renderPage();
+    };
+
+    // End call (delegated from videoCallMock).
+    window.onEndCall = function () {
+      const consult = getConsult();
+      if (!consult) return;
+      const minutes = Math.max(1, Math.round((Date.now() - new Date(startedAt).getTime()) / 60000));
+      TM.endConsult(consult.id, minutes);
+      UI.notify(UI.t('room.ended'), 'success');
+      window.location.href = 'app-agenda.html';
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

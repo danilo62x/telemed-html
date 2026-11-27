@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Pacientes — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let query = '', sex = '', city = '';
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      const patients = Data.PATIENTS;
+      const cities = Array.from(new Set(patients.map((p) => p.city))).sort();
+      const rows = Query.filterPatients(patients, { query, sex, city });
+
+      const selectCls = 'h-10 rounded-lg border border-themed bg-card-bg px-3 text-sm text-body focus-ring surface-card';
+
+      const search = '<div class="relative w-full max-w-xs"><span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">' + icon('search', { size: 16 }) +
+        '</span><input id="pat-search" value="' + query + '" placeholder="' + t('patients.searchPlaceholder') + '" class="focus-ring w-full rounded-lg border border-themed bg-transparent py-2 pl-9 pr-3 text-sm text-body"/></div>';
+      const sexSel = '<select id="sex-filter" class="' + selectCls + '"><option value="">' + t('patients.filters.allSexes') + '</option>' +
+        '<option value="female" ' + (sex === 'female' ? 'selected' : '') + '>' + t('patients.sexes.female') + '</option>' +
+        '<option value="male" ' + (sex === 'male' ? 'selected' : '') + '>' + t('patients.sexes.male') + '</option></select>';
+      const citySel = '<select id="city-filter" class="' + selectCls + '"><option value="">' + t('patients.filters.allCities') + '</option>' +
+        cities.map((c) => '<option value="' + c + '" ' + (city === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select>';
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({ title: t('patients.title'), subtitle: t('patients.subtitle') }) +
+        UI.filterBar(search + sexSel + citySel) +
+        UI.patientTable(rows, { pageSize: 8, searchable: false }) +
+        UI.drawer('patient-drawer', { title: t('patients.historyTitle') });
+
+      UI.renderTable('patient-table');
+
+      const s = document.getElementById('pat-search');
+      s.addEventListener('input', (e) => {
+        query = e.target.value;
+        window.renderPage();
+        const i = document.getElementById('pat-search');
+        if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      });
+      document.getElementById('sex-filter').addEventListener('change', (e) => { sex = e.target.value; window.renderPage(); });
+      document.getElementById('city-filter').addEventListener('change', (e) => { city = e.target.value; window.renderPage(); });
+    };
+
+    window.onSelectPatient = function (id) {
+      const t = UI.t, icon = UI.icon;
+      const p = Data.patientById(id);
+      if (!p) return;
+      const history = Query.patientHistory(TM.consults, id);
+
+      const infoCard = (ic, label, value) =>
+        '<div class="rounded-xl border border-themed p-3"><p class="flex items-center gap-1.5 text-xs text-muted">' + icon(ic, { size: 13 }) + ' ' + label + '</p><p class="mt-1 truncate text-sm text-body">' + value + '</p></div>';
+
+      const historyHtml = history.length === 0
+        ? UI.emptyState({ icon: 'video', title: t('patients.noHistory') })
+        : '<ul class="space-y-2">' + history.map((c) =>
+            '<li class="rounded-xl border border-themed p-3"><div class="flex items-center justify-between gap-2"><p class="text-sm font-medium text-heading">' + UI.fmtDateTime(c.datetime) + '</p>' + UI.consultStatusPill(c.status) + '</div>' +
+            '<p class="mt-1 text-xs text-muted">' + c.reason + '</p>' +
+            '<div class="mt-2 flex items-center gap-2">' + UI.consultTypePill(c.type) +
+            (c.duration > 0 ? '<span class="inline-flex items-center gap-1 text-xs text-muted">' + icon('clock', { size: 12 }) + ' ' + UI.fmtDuration(c.duration) + '</span>' : '') +
+            '<span class="ml-auto text-xs text-muted">' + Data.doctorName(c.doctorId) + '</span></div></li>'
+          ).join('') + '</ul>';
+
+      const body =
+        '<div class="space-y-5"><div class="flex items-center gap-4">' + UI.avatar({ src: p.photo, name: p.name, size: 'lg' }) +
+        '<div><h3 class="text-lg font-semibold text-heading">' + p.name + '</h3><p class="text-sm text-muted">' + t('patients.ageYears', { count: UI.age(p.birthdate) }) + ' · ' + t('patients.sexes.' + p.sex) + '</p><p class="text-sm text-muted">' + p.city + '</p></div></div>' +
+        '<div class="grid grid-cols-2 gap-3">' +
+        infoCard('mail', t('contact.info.email'), p.email) +
+        infoCard('phone', t('contact.info.phone'), p.phone) +
+        infoCard('video', t('patients.columns.teleconsults'), p.teleconsults) +
+        infoCard('clock', t('patients.columns.lastConsult'), p.lastConsult ? UI.fmtDateTime(p.lastConsult) : '—') +
+        '</div>' +
+        '<div><h4 class="mb-3 text-sm font-semibold text-heading">' + t('patients.consultHistory') + '</h4>' + historyHtml + '</div></div>';
+
+      const drawer = document.getElementById('patient-drawer');
+      drawer.querySelector('[data-drawer-body]').innerHTML = body;
+      UI.openDrawer('patient-drawer');
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

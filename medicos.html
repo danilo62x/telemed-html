@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Médicos — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="public">
+  <div id="app"></div>
+
+  <script>
+    let state = { filter: '', onlineOnly: false };
+
+    window.renderPage = function () {
+      const t = UI.t;
+
+      let list = state.filter ? Data.DOCTORS.filter((d) => d.specialtyId === state.filter) : Data.DOCTORS;
+      if (state.onlineOnly) list = list.filter((d) => d.online);
+
+      const chip = (label, active, attrs) =>
+        '<button type="button" ' + attrs + ' class="rounded-full border px-4 py-1.5 text-sm font-medium transition ' +
+        (active ? 'border-brand-500 bg-brand-500 text-white' : 'border-themed text-body hover:bg-gray-50 dark:hover:bg-gray-800') + '">' + label + '</button>';
+
+      const filters =
+        chip(t('doctors.all'), state.filter === '', 'data-filter=""') +
+        Data.SPECIALTIES.map((s) => chip(t('specialties.items.' + s.nameKey + '.name'), state.filter === s.id, 'data-filter="' + s.id + '"')).join('');
+
+      const cards = list.map((d) => UI.doctorCard(d, { showCta: true })).join('');
+
+      document.getElementById('tx-main').innerHTML =
+        '<div class="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8">' +
+        '<div class="mx-auto max-w-2xl text-center"><h1 class="text-3xl font-bold text-heading sm:text-4xl">' + t('doctors.title') + '</h1><p class="mt-3 text-muted">' + t('doctors.subtitle') + '</p></div>' +
+        '<div class="mt-8 flex flex-wrap justify-center gap-2">' + filters + '</div>' +
+        '<div class="mt-4 flex justify-center"><label class="flex cursor-pointer items-center gap-2 text-sm text-body"><input type="checkbox" id="online-only" ' + (state.onlineOnly ? 'checked' : '') + ' class="h-4 w-4 rounded border-themed accent-brand-500"/>' + t('doctors.onlineOnly') + '</label></div>' +
+        '<div class="mt-10 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">' + cards + '</div></div>';
+
+      document.querySelectorAll('[data-filter]').forEach((b) =>
+        b.addEventListener('click', () => { state.filter = b.getAttribute('data-filter'); window.renderPage(); })
+      );
+      const oo = document.getElementById('online-only');
+      if (oo) oo.addEventListener('change', (e) => { state.onlineOnly = e.target.checked; window.renderPage(); });
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

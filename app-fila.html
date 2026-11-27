@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Fila de espera — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      const ordered = Query.queueOrdered(TM.queue);
+      const avgWait = ordered.length
+        ? Math.round(ordered.reduce((s, q) => s + Query.waitMinutes(q.enteredAt), 0) / ordered.length)
+        : 0;
+      const priorityCount = ordered.filter((q) => q.priority === 'priority').length;
+
+      const action = ordered.length > 0
+        ? '<button type="button" id="call-next-btn" class="flex h-10 items-center gap-2 rounded-lg bg-brand-500 px-4 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('video', { size: 16 }) + ' ' + t('queue.callNext') + '</button>'
+        : '';
+
+      const stat = (label, value) =>
+        '<div class="surface-card rounded-2xl border p-5"><p class="text-sm text-muted">' + label + '</p><p class="mt-2 text-2xl font-bold text-heading">' + value + '</p></div>';
+      const stats =
+        '<div class="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">' +
+        stat(t('queue.stats.waiting'), ordered.length) +
+        stat(t('queue.stats.avgWait'), UI.fmtDuration(avgWait)) +
+        stat(t('queue.stats.priority'), priorityCount) + '</div>';
+
+      const list = ordered.length === 0
+        ? UI.emptyState({ icon: 'check-circle', title: t('queue.empty'), description: t('queue.emptyDesc') })
+        : '<div class="space-y-3">' + ordered.map((entry, i) => UI.queueItem(entry, i + 1)).join('') + '</div>';
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({ title: t('queue.title'), subtitle: t('queue.subtitle'), action }) + stats + list;
+
+      const cn = document.getElementById('call-next-btn');
+      if (cn) cn.addEventListener('click', () => {
+        const entry = TM.callNext();
+        if (!entry) return;
+        UI.notify(t('queue.calling'), 'success');
+        window.location.href = 'app-consulta.html?id=' + entry.consultId;
+      });
+    };
+
+    window.onCallQueue = function (queueId, consultId) {
+      const entry = TM.callNext(queueId);
+      UI.notify(UI.t('queue.calling'), 'success');
+      window.location.href = 'app-consulta.html?id=' + (entry ? entry.consultId : consultId);
+    };
+
+    // Keep wait timers fresh.
+    setInterval(() => { if (typeof window.renderPage === 'function') window.renderPage(); }, 30000);
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

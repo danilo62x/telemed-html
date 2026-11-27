@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Painel — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="https://cdn.jsdelivr.net/npm/apexcharts@5"></script>
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let charts = [];
+    function destroyCharts() {
+      charts.forEach((c) => { try { c.destroy(); } catch (_) {} });
+      charts = [];
+    }
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      const user = Auth.getUser();
+      const consults = TM.consults;
+      const queue = TM.queue;
+      const m = Query.computeMetrics(consults, queue);
+      const upcoming = Query.upcomingConsults(consults, 6);
+      const ordered = Query.queueOrdered(queue).slice(0, 5);
+
+      const kpis =
+        '<div class="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">' +
+        UI.kpiCard({ title: t('dashboard.kpis.consultsToday'), value: m.consultsToday, icon: 'video', accent: 'brand', trend: 'up', trendValue: '9%' }) +
+        UI.kpiCard({ title: t('dashboard.kpis.inQueue'), value: m.inQueue, icon: 'list', accent: 'warning' }) +
+        UI.kpiCard({ title: t('dashboard.kpis.avgDuration'), value: UI.fmtDuration(m.avgDuration), icon: 'clock', accent: 'info' }) +
+        UI.kpiCard({ title: t('dashboard.kpis.revenue'), value: UI.fmt(m.revenue), icon: 'dollar', accent: 'success', trend: 'up', trendValue: '12%' }) +
+        '</div>';
+
+      const chartsRow =
+        '<div class="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-3">' +
+        '<div class="surface-card rounded-2xl border p-5 xl:col-span-2"><h3 class="text-base font-semibold text-heading">' + t('dashboard.consultsTitle') + '</h3><div class="mt-4" id="consults-chart"></div></div>' +
+        '<div class="surface-card rounded-2xl border p-5"><h3 class="text-base font-semibold text-heading">' + t('dashboard.bySpecialtyTitle') + '</h3><div class="mt-4" id="specialty-chart"></div></div></div>';
+
+      const upcomingList = upcoming.map((c) => {
+        const p = Data.patientById(c.patientId);
+        return '<li class="flex items-center gap-3 py-3"><span class="w-14 shrink-0 text-sm font-bold text-brand-600 dark:text-brand-400">' + UI.fmtTime(c.datetime) + '</span>' +
+          UI.avatar({ src: p && p.photo, name: p && p.name, size: 'sm' }) +
+          '<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium text-heading">' + (p ? p.name : '—') + '</p><p class="truncate text-xs text-muted">' + c.reason + '</p></div>' +
+          UI.consultStatusPill(c.status) + '</li>';
+      }).join('');
+
+      const queueList = ordered.length === 0
+        ? '<p class="mt-6 text-center text-sm text-muted">' + t('queue.empty') + '</p>'
+        : '<ul class="mt-4 divide-y divide-themed">' + ordered.map((q) => {
+            const p = Data.patientById(q.patientId);
+            return '<li class="flex items-center gap-3 py-3">' + UI.avatar({ src: p && p.photo, name: p && p.name, size: 'sm' }) +
+              '<div class="min-w-0 flex-1"><p class="truncate text-sm font-medium text-heading">' + (p ? p.name : '—') + '</p><p class="truncate text-xs text-muted">' + q.reason + '</p></div>' +
+              '<span class="inline-flex items-center gap-1 text-xs text-muted">' + icon('clock', { size: 13 }) + ' ' + UI.fmtDuration(Query.waitMinutes(q.enteredAt)) + '</span></li>';
+          }).join('') + '</ul>' +
+          '<button type="button" id="call-next-btn" class="mt-4 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-brand-500 text-sm font-medium text-white transition hover:bg-brand-600">' + icon('video', { size: 16 }) + ' ' + t('queue.callNext') + '</button>';
+
+      const lists =
+        '<div class="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-3">' +
+        '<div class="surface-card rounded-2xl border p-5 xl:col-span-2"><div class="flex items-center justify-between"><h3 class="text-base font-semibold text-heading">' + t('dashboard.upcomingTitle') + '</h3><a href="app-agenda.html" class="text-sm font-medium text-brand-600 hover:text-brand-700">' + t('common.viewAll') + '</a></div><ul class="mt-4 divide-y divide-themed">' + upcomingList + '</ul></div>' +
+        '<div class="surface-card rounded-2xl border p-5"><div class="flex items-center justify-between"><h3 class="text-base font-semibold text-heading">' + t('dashboard.queueTitle') + '</h3><a href="app-fila.html" class="text-sm font-medium text-brand-600 hover:text-brand-700">' + t('common.viewAll') + '</a></div>' + queueList + '</div></div>';
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({ title: t('dashboard.title'), subtitle: t('dashboard.welcome', { name: (user && user.name) || '' }) }) +
+        kpis + chartsRow + lists;
+
+      const cn = document.getElementById('call-next-btn');
+      if (cn) cn.addEventListener('click', handleCallNext);
+
+      renderCharts();
+    };
+
+    function handleCallNext() {
+      const entry = TM.callNext();
+      if (!entry) return;
+      UI.notify(UI.t('queue.calling'), 'success');
+      window.location.href = 'app-consulta.html?id=' + entry.consultId;
+    }
+
+    function renderCharts() {
+      destroyCharts();
+      if (typeof ApexCharts === 'undefined') return;
+      const t = UI.t;
+      const dark = UIState.get().darkMode;
+      const themeMode = dark ? 'dark' : 'light';
+      const fg = dark ? '#98a2b3' : '#667085';
+      const bySpecialty = Query.consultsBySpecialty(TM.consults);
+
+      const el = document.getElementById('consults-chart');
+      if (el) {
+        const c = new ApexCharts(el, {
+          chart: { type: 'area', height: 300, stacked: true, toolbar: { show: false }, animations: { enabled: false }, fontFamily: 'Outfit, sans-serif', background: 'transparent' },
+          theme: { mode: themeMode },
+          series: [
+            { name: t('consults.types.video'), data: Data.CONSULTS_SERIES.video },
+            { name: t('consults.types.return'), data: Data.CONSULTS_SERIES.return },
+          ],
+          xaxis: { categories: Data.CONSULTS_SERIES.categories, labels: { style: { colors: fg } } },
+          yaxis: { labels: { style: { colors: fg } } },
+          dataLabels: { enabled: false },
+          stroke: { curve: 'smooth', width: 2 },
+          fill: { type: 'gradient', gradient: { opacityFrom: 0.4, opacityTo: 0.05 } },
+          legend: { show: true, position: 'top', labels: { colors: fg } },
+          grid: { borderColor: dark ? '#1f2937' : '#e4e7ec' },
+          colors: ['#465fff', '#0ba5ec'],
+          tooltip: { theme: themeMode },
+        });
+        c.render();
+        charts.push(c);
+      }
+
+      const spEl = document.getElementById('specialty-chart');
+      if (spEl) {
+        const c = new ApexCharts(spEl, {
+          chart: { type: 'donut', height: 320, animations: { enabled: false }, fontFamily: 'Outfit, sans-serif', background: 'transparent' },
+          theme: { mode: themeMode },
+          series: bySpecialty.map((s) => s.count),
+          labels: bySpecialty.map((s) => t('specialties.items.' + Data.getSpecialty(s.specialtyId).nameKey + '.name')),
+          colors: bySpecialty.map((s) => Data.getSpecialty(s.specialtyId).color),
+          legend: { position: 'bottom', labels: { colors: fg } },
+          dataLabels: { enabled: true },
+          plotOptions: { pie: { donut: { size: '62%' } } },
+          tooltip: { theme: themeMode },
+        });
+        c.render();
+        charts.push(c);
+      }
+    }
+
+    window.onThemeChange = function () { renderCharts(); };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

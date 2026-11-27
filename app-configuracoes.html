@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Configurações — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let activeTab = 0;
+    const care = { acceptingNew: true, autoQueue: true, maxQueue: '8' };
+    const notif = { queue: true, consults: true, prescriptions: false, email: false };
+
+    function profileTab() {
+      const t = UI.t;
+      const user = Auth.getUser() || {};
+      const input = 'focus-ring h-11 w-full rounded-lg border border-themed bg-transparent px-3 text-sm text-body';
+      const specOptions = Data.SPECIALTIES.map((s) =>
+        '<option value="' + s.id + '" ' + ((user.specialty || 'general') === s.id ? 'selected' : '') + '>' + t('specialties.items.' + s.nameKey + '.name') + '</option>'
+      ).join('');
+      return '<form id="profile-form" class="max-w-xl space-y-4">' +
+        '<div class="flex items-center gap-4">' + UI.avatar({ src: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=160&h=160&fit=crop&q=70&auto=format', name: user.name, size: 'lg', status: 'online' }) +
+        '<button type="button" class="rounded-lg border border-themed px-4 py-2 text-sm font-medium text-body hover:bg-gray-50 dark:hover:bg-gray-800">' + t('settings.profile.changePhoto') + '</button></div>' +
+        '<div class="grid gap-4 sm:grid-cols-2">' +
+        '<div><label class="mb-1.5 block text-sm font-medium text-heading">' + t('settings.profile.name') + '</label><input name="name" value="' + (user.name || '') + '" class="' + input + '"/></div>' +
+        '<div><label class="mb-1.5 block text-sm font-medium text-heading">' + t('settings.profile.email') + '</label><input name="email" type="email" value="' + (user.email || '') + '" class="' + input + '"/></div></div>' +
+        '<div class="grid gap-4 sm:grid-cols-2">' +
+        '<div><label class="mb-1.5 block text-sm font-medium text-heading">' + t('settings.profile.crm') + '</label><input name="crm" value="' + (user.crm || '') + '" class="' + input + '"/></div>' +
+        '<div><label class="mb-1.5 block text-sm font-medium text-heading">' + t('settings.profile.specialty') + '</label><select name="specialty" class="' + input + '">' + specOptions + '</select></div></div>' +
+        '<button type="submit" class="rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-600">' + t('settings.profile.save') + '</button></form>';
+    }
+
+    function careTab() {
+      const t = UI.t;
+      const row = (key, checked) =>
+        '<div class="flex items-center justify-between border-b border-themed py-4"><div><p class="text-sm font-medium text-heading">' + t('settings.care.' + key) + '</p><p class="text-xs text-muted">' + t('settings.care.' + key + 'Desc') + '</p></div>' +
+        UI.switchToggle(checked, 'data-care="' + key + '"') + '</div>';
+      return '<div class="max-w-xl space-y-5">' +
+        row('acceptingNew', care.acceptingNew) +
+        row('autoQueue', care.autoQueue) +
+        '<div><label class="mb-1.5 block text-sm font-medium text-heading">' + t('settings.care.maxQueue') + '</label><input type="number" min="1" id="max-queue" value="' + care.maxQueue + '" class="focus-ring h-11 w-40 rounded-lg border border-themed bg-transparent px-3 text-sm text-body"/></div>' +
+        '<button type="button" id="care-save" class="rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-600">' + t('common.save') + '</button></div>';
+    }
+
+    function notifTab() {
+      const t = UI.t;
+      const row = (key, checked) =>
+        '<div class="flex items-center justify-between border-b border-themed py-4 last:border-0"><div><p class="text-sm font-medium text-heading">' + t('settings.notifications.' + key) + '</p><p class="text-xs text-muted">' + t('settings.notifications.' + key + 'Desc') + '</p></div>' +
+        UI.switchToggle(checked, 'data-notif="' + key + '"') + '</div>';
+      return '<div class="max-w-xl">' +
+        row('queue', notif.queue) + row('consults', notif.consults) + row('prescriptions', notif.prescriptions) + row('email', notif.email) +
+        '<button type="button" id="notif-save" class="mt-5 rounded-lg bg-brand-500 px-5 py-2.5 text-sm font-medium text-white hover:bg-brand-600">' + t('common.save') + '</button></div>';
+    }
+
+    window.renderPage = function () {
+      const t = UI.t;
+      const tabsHtml = UI.tabs([
+        { label: t('settings.tabs.profile'), icon: 'user-md', content: profileTab() },
+        { label: t('settings.tabs.care'), icon: 'video', content: careTab() },
+        { label: t('settings.tabs.notifications'), icon: 'bell', content: notifTab() },
+      ], activeTab);
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({ title: t('settings.title'), subtitle: t('settings.subtitle') }) +
+        '<div class="surface-card rounded-2xl border p-6">' + tabsHtml + '</div>';
+
+      wireTab();
+    };
+
+    function wireTab() {
+      const t = UI.t;
+      const pf = document.getElementById('profile-form');
+      if (pf) pf.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const fd = new FormData(pf);
+        Auth.updateProfile({ name: fd.get('name'), email: fd.get('email'), crm: fd.get('crm'), specialty: fd.get('specialty') });
+        UI.notify(t('settings.profile.saved'), 'success');
+      });
+
+      document.querySelectorAll('[data-care]').forEach((b) =>
+        b.addEventListener('click', () => { const k = b.getAttribute('data-care'); care[k] = !care[k]; window.renderPage(); })
+      );
+      const mq = document.getElementById('max-queue');
+      if (mq) mq.addEventListener('input', (e) => { care.maxQueue = e.target.value; });
+      const cs = document.getElementById('care-save');
+      if (cs) cs.addEventListener('click', () => UI.notify(t('settings.care.saved'), 'success'));
+
+      document.querySelectorAll('[data-notif]').forEach((b) =>
+        b.addEventListener('click', () => { const k = b.getAttribute('data-notif'); notif[k] = !notif[k]; window.renderPage(); })
+      );
+      const ns = document.getElementById('notif-save');
+      if (ns) ns.addEventListener('click', () => UI.notify(t('settings.notifications.saved'), 'success'));
+    }
+
+    window.onTabChange = function (index) {
+      activeTab = index;
+      window.renderPage();
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>

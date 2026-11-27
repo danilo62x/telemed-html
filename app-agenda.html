@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <title>Consultas — Telemedicina</title>
+  <link rel="stylesheet" href="assets/css/tailwind.css" />
+  <script src="assets/js/state.js"></script>
+  <script src="assets/js/auth.js"></script>
+  <script src="assets/js/format.js"></script>
+  <script src="assets/js/data.js"></script>
+  <script src="assets/js/tm.js"></script>
+  <script src="assets/js/query.js"></script>
+  <script src="assets/js/icons.js"></script>
+  <script src="assets/js/i18n.js"></script>
+</head>
+<body data-shell="app">
+  <div id="app"><div id="page"></div></div>
+
+  <script>
+    let view = 'today';
+    let query = '';
+    const STATUSES = ['scheduled', 'waiting', 'in_progress', 'completed', 'cancelled'];
+
+    window.renderPage = function () {
+      const t = UI.t, icon = UI.icon;
+      const filters = TM.consultFilters;
+      const consults = TM.consults;
+
+      const baseList = view === 'today'
+        ? Query.todayConsults(consults)
+        : consults.filter((c) => Query.isThisWeek(c.datetime));
+      const base = [...baseList].sort((a, b) => +new Date(a.datetime) - +new Date(b.datetime));
+      const rows = Query.filterConsults(base, { query, status: filters.status, type: filters.type }, (id) => Data.patientName(id));
+
+      const selectCls = 'h-10 rounded-lg border border-themed bg-card-bg px-3 text-sm text-body focus-ring surface-card';
+
+      const viewToggle = '<div class="inline-flex rounded-lg border border-themed p-1">' +
+        ['today', 'week'].map((v) =>
+          '<button type="button" data-view="' + v + '" class="rounded-md px-4 py-1.5 text-sm font-medium transition ' +
+          (view === v ? 'bg-brand-500 text-white' : 'text-body hover:bg-gray-50 dark:hover:bg-gray-800') + '">' + t('agenda.views.' + v) + '</button>'
+        ).join('') + '</div>';
+
+      const search = '<div class="relative ml-auto w-full max-w-xs"><span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted">' + icon('search', { size: 16 }) +
+        '</span><input id="agenda-search" value="' + query + '" placeholder="' + t('agenda.searchPlaceholder') + '" class="focus-ring w-full rounded-lg border border-themed bg-transparent py-2 pl-9 pr-3 text-sm text-body"/></div>';
+
+      const statusSel = '<select id="status-filter" class="' + selectCls + '"><option value="">' + t('agenda.filters.allStatuses') + '</option>' +
+        STATUSES.map((s) => '<option value="' + s + '" ' + (filters.status === s ? 'selected' : '') + '>' + t('consults.statuses.' + s) + '</option>').join('') + '</select>';
+      const typeSel = '<select id="type-filter" class="' + selectCls + '"><option value="">' + t('agenda.filters.allTypes') + '</option>' +
+        '<option value="video" ' + (filters.type === 'video' ? 'selected' : '') + '>' + t('consults.types.video') + '</option>' +
+        '<option value="return" ' + (filters.type === 'return' ? 'selected' : '') + '>' + t('consults.types.return') + '</option></select>';
+
+      const list = rows.length === 0
+        ? UI.emptyState({ icon: 'calendar', title: t('agenda.empty'), description: t('agenda.emptyDesc') })
+        : '<div class="space-y-3">' + rows.map((c) => UI.consultRow(c)).join('') + '</div>';
+
+      document.getElementById('page').innerHTML =
+        UI.pageHeader({ title: t('agenda.title'), subtitle: t('agenda.subtitle') }) +
+        UI.filterBar(viewToggle + search + statusSel + typeSel) + list;
+
+      document.querySelectorAll('[data-view]').forEach((b) =>
+        b.addEventListener('click', () => { view = b.getAttribute('data-view'); window.renderPage(); })
+      );
+      const s = document.getElementById('agenda-search');
+      s.addEventListener('input', (e) => {
+        query = e.target.value;
+        window.renderPage();
+        const i = document.getElementById('agenda-search');
+        if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      });
+      document.getElementById('status-filter').addEventListener('change', (e) => { TM.setConsultFilters({ status: e.target.value }); window.renderPage(); });
+      document.getElementById('type-filter').addEventListener('change', (e) => { TM.setConsultFilters({ type: e.target.value }); window.renderPage(); });
+    };
+
+    window.onEnterConsult = function (id) {
+      const c = TM.consults.find((x) => x.id === id);
+      if (c && (c.status === 'scheduled' || c.status === 'waiting')) {
+        TM.startConsult(id);
+        UI.notify(UI.t('agenda.started'), 'success');
+      }
+      window.location.href = 'app-consulta.html?id=' + id;
+    };
+  </script>
+  <script src="assets/js/layout.js"></script>
+</body>
+</html>
